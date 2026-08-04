@@ -129,8 +129,8 @@ export default function ArenaAgent() {
           <div className="flex gap-2 text-sm flex-wrap">
             <button onClick={() => setShowFiles(!showFiles)} className="px-3 py-1 border border-white/20 rounded">Files</button>
             <button onClick={installPackage} className="px-3 py-1 border border-white/20 rounded">Install Package</button>
-            <button onClick={() => runE2B('run_code', { command: 'node -e "console.log(\\'Hello from E2B\\')"'})} className="px-3 py-1 border border-white/20 rounded">Run JS</button>
-            <button onClick={() => runE2B('run_code', { command: 'python3 -c "print(\\'Hello from Python\\')"'})} className="px-3 py-1 border border-white/20 rounded">Run Python</button>
+            <button onClick={() => runE2B('run_code', { command: `node -e "console.log('Hello from E2B')"`})} className="px-3 py-1 border border-white/20 rounded">Run JS</button>
+            <button onClick={() => runE2B('run_code', { command: `python3 -c "print('Hello from Python')"`})} className="px-3 py-1 border border-white/20 rounded">Run Python</button>
             <button onClick={() => runE2B('list_files')} className="px-3 py-1 border border-white/20 rounded">List Files</button>
             <button 
               onClick={() => {
