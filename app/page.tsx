@@ -1,204 +1,109 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 
-interface FileItem {
-  path: string;
-  content: string;
-}
+interface FileItem { path: string; content: string }
+interface Attachment { id: string; name: string; type: string; size: number; preview?: string }
+interface ChatMessage { role: 'user' | 'assistant'; content: string; attachments?: Attachment[]; e2bResult?: string }
 
-interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-  e2bResult?: any;
+function PaperclipIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20.5 11.5-8.9 8.9a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>;
+}
+function ArrowIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>;
+}
+function FileIcon() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6" /></svg>;
 }
 
 export default function ArenaAgent() {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { role: 'assistant', content: "Hi! I'm your Arena AI Agent. I can code, install packages, scrape, full network sniff, run Python/JS, and build full projects." }
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [files, setFiles] = useState<FileItem[]>([
-    { path: 'README.md', content: '# My Project\n\nBuilt with Arena AI Agent' }
-  ]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [files, setFiles] = useState<FileItem[]>([{ path: 'README.md', content: '# My Project\n\nBuilt with Arena AI Agent' }]);
   const [selectedFile, setSelectedFile] = useState<FileItem | null>(null);
   const [showFiles, setShowFiles] = useState(true);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+
+  const chooseFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files || []);
+    setAttachments(prev => [...prev, ...chosen.map(file => ({
+      id: `${file.name}-${file.lastModified}-${Math.random()}`,
+      name: file.name, type: file.type || 'application/octet-stream', size: file.size,
+      preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined
+    }))]);
+    event.target.value = '';
+  };
+  const removeAttachment = (id: string) => setAttachments(prev => prev.filter(file => file.id !== id));
 
   const sendMessage = async () => {
-    if (!input.trim()) return;
-
-    const userMessage: ChatMessage = { role: 'user', content: input };
+    if (!input.trim() && !attachments.length || loading) return;
+    const prompt = input.trim();
+    const sentAttachments = attachments;
+    const userMessage: ChatMessage = { role: 'user', content: prompt, attachments: sentAttachments };
     setMessages(prev => [...prev, userMessage]);
-    setInput('');
-    setLoading(true);
-
+    setInput(''); setAttachments([]); setLoading(true);
     try {
       const res = await fetch('/api/agent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: [...messages, userMessage], prompt: input, currentFiles: files })
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [...messages, userMessage], prompt,
+          attachments: sentAttachments.map(({ name, type, size }) => ({ name, type, size })),
+          currentFiles: files
+        })
       });
-
       const data = await res.json();
-      let aiResponse = data.response || 'Got it!';
-
-      const newMsg: ChatMessage = { role: 'assistant', content: aiResponse };
-
+      const newMsg: ChatMessage = { role: 'assistant', content: data.response || 'Got it!' };
       if (data.files && Array.isArray(data.files)) {
-        const newFiles = [...files];
-        data.files.forEach((f: any) => {
-          const idx = newFiles.findIndex(file => file.path === f.path);
-          if (idx !== -1) newFiles[idx] = { path: f.path, content: f.content };
-          else newFiles.push({ path: f.path, content: f.content });
+        const next = [...files];
+        data.files.forEach((f: FileItem) => {
+          const i = next.findIndex(file => file.path === f.path);
+          if (i >= 0) next[i] = f;
+          else next.push(f);
         });
-        setFiles(newFiles);
+        setFiles(next);
       }
-
       setMessages(prev => [...prev, newMsg]);
-    } catch (error) {
-      setMessages(prev => [...prev, { role: 'assistant', content: 'Error connecting.' }]);
-    }
-    setLoading(false);
+    } catch { setMessages(prev => [...prev, { role: 'assistant', content: 'Error connecting.' }]); }
+    finally { setLoading(false); }
   };
 
-  const runE2B = async (action: string, extra: any = {}) => {
+  const runE2B = async (action: string, extra: Record<string, string> = {}) => {
     setLoading(true);
     try {
-      const res = await fetch('/api/e2b', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ...extra })
-      });
+      const res = await fetch('/api/e2b', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) });
       const data = await res.json();
-
-      const resultMsg: ChatMessage = {
-        role: 'assistant',
-        content: `**E2B Result (${action})**`,
-        e2bResult: data
-      };
-      setMessages(prev => [...prev, resultMsg]);
-    } catch (err) {
-      alert('E2B Error');
-    }
-    setLoading(false);
+      setMessages(prev => [...prev, { role: 'assistant', content: `E2B Result (${action})`, e2bResult: JSON.stringify(data, null, 2) }]);
+    } catch { alert('E2B Error'); } finally { setLoading(false); }
   };
+  const installPackage = () => { const pkg = prompt('Package name to install:'); if (pkg) runE2B('install', { command: pkg }); };
+  const exportProject = async () => { const zip = new JSZip(); files.forEach(file => zip.file(file.path, file.content)); saveAs(await zip.generateAsync({ type: 'blob' }), 'arena-project.zip'); };
 
-  const installPackage = () => {
-    const pkg = prompt('Package name to install:');
-    if (pkg) runE2B('install', { command: pkg });
-  };
-
-  const exportProject = async () => {
-    const zip = new JSZip();
-    files.forEach(file => zip.file(file.path, file.content));
-    const blob = await zip.generateAsync({ type: 'blob' });
-    saveAs(blob, 'arena-project.zip');
-  };
-
-  return (
-    <div className="flex h-screen bg-zinc-950 text-white font-sans overflow-hidden">
-      {/* Sidebar */}
-      {showFiles && (
-        <div className="w-72 border-r border-white/10 flex flex-col">
-          <div className="p-4 flex items-center justify-between border-b border-white/10">
-            <div className="font-medium">Project Files</div>
-            <button onClick={exportProject} className="text-xs px-3 py-1 bg-emerald-600 hover:bg-emerald-700 rounded">Export ZIP</button>
-          </div>
-          <div className="flex-1 overflow-auto p-2 text-sm">
-            {files.map((file, idx) => (
-              <div key={idx} onClick={() => setSelectedFile(file)} className={`px-3 py-2 rounded cursor-pointer hover:bg-white/5 ${selectedFile?.path === file.path ? 'bg-white/10' : ''}`}>
-                {file.path}
-              </div>
-            ))}
-          </div>
-          <div className="p-4 border-t border-white/10 text-xs text-white/50">Virtual File System</div>
-        </div>
-      )}
-
-      {/* Main Area */}
-      <div className="flex-1 flex flex-col">
-        <nav className="flex items-center justify-between border-b border-white/10 px-6 py-3">
-          <div className="flex items-center gap-3">
-            <div className="h-7 w-7 bg-white rounded-full flex items-center justify-center"><span className="text-black text-sm font-bold">A</span></div>
-            <span className="font-semibold">Arena AI Agent</span>
-            <span className="text-xs px-2 py-0.5 bg-emerald-500/10 text-emerald-400 rounded">E2B + VFS + Puppeteer</span>
-          </div>
-          <div className="flex gap-2 text-sm flex-wrap">
-            <button onClick={() => setShowFiles(!showFiles)} className="px-3 py-1 border border-white/20 rounded">Files</button>
-            <button onClick={installPackage} className="px-3 py-1 border border-white/20 rounded">Install Package</button>
-            <button onClick={() => runE2B('run_code', { command: `node -e "console.log('Hello from E2B')"`})} className="px-3 py-1 border border-white/20 rounded">Run JS</button>
-            <button onClick={() => runE2B('run_code', { command: `python3 -c "print('Hello from Python')"`})} className="px-3 py-1 border border-white/20 rounded">Run Python</button>
-            <button onClick={() => runE2B('list_files')} className="px-3 py-1 border border-white/20 rounded">List Files</button>
-            <button 
-              onClick={() => {
-                const url = prompt('URL untuk Full Network Sniff:');
-                if (url) runE2B('sniff', { command: url });
-              }} 
-              className="px-3 py-1 border border-white/20 rounded bg-red-600/80 hover:bg-red-600"
-            >
-              Full Sniff
-            </button>
-            <button onClick={() => { const url = prompt('URL (Axios):'); if (url) runE2B('scrape', { command: url }); }} className="px-3 py-1 border border-white/20 rounded bg-orange-600/80 hover:bg-orange-600">Scrape Axios</button>
-            <button onClick={() => { const url = prompt('URL (Puppeteer):'); if (url) runE2B('scrape_puppeteer', { command: url }); }} className="px-3 py-1 border border-white/20 rounded bg-purple-600/80 hover:bg-purple-600">Scrape Puppeteer</button>
-            <button onClick={exportProject} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 rounded">Export ZIP</button>
-          </div>
-        </nav>
-
-        <div className="flex-1 overflow-auto p-8 max-w-3xl mx-auto w-full">
-          <div className="space-y-6">
-            {messages.map((msg, i) => (
-              <div key={i} className={msg.role === 'user' ? 'text-right' : ''}>
-                <div className={`inline-block max-w-[85%] rounded-3xl px-5 py-3 text-[15px] ${msg.role === 'user' ? 'bg-white text-black' : 'bg-zinc-900'}`}>
-                  {msg.content}
-                  {msg.e2bResult && (
-                    <pre className="mt-3 p-3 bg-black/60 rounded text-xs overflow-auto max-h-60">
-                      {JSON.stringify(msg.e2bResult, null, 2)}
-                    </pre>
-                  )}
-                </div>
-              </div>
-            ))}
-            {loading && <div className="text-white/50">Thinking / Running E2B...</div>}
-          </div>
-        </div>
-
-        <div className="p-6 border-t border-white/10 max-w-3xl mx-auto w-full">
-          <div className="relative">
-            <input
-              value={input}
-              onChange={e => setInput(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && sendMessage()}
-              placeholder="Build full app, scrape website, install package, run code..."
-              className="w-full bg-zinc-900 border border-white/20 rounded-2xl px-6 py-4 text-lg placeholder:text-white/40 outline-none"
-              disabled={loading}
-            />
-            <button onClick={sendMessage} disabled={loading || !input.trim()} className="absolute right-3 top-3 px-6 py-2 rounded-2xl bg-white text-black font-medium disabled:opacity-40">Send</button>
-          </div>
-          <p className="text-center text-[10px] text-white/40 mt-2">Powered by OpenRouter + E2B • Full autonomous agent like Arena.ai</p>
-        </div>
-      </div>
-
-      {/* Editor */}
-      {selectedFile && (
-        <div className="w-96 border-l border-white/10 flex flex-col">
-          <div className="p-4 border-b border-white/10 flex justify-between">
-            <div className="font-mono text-sm truncate">{selectedFile.path}</div>
-            <button onClick={() => setSelectedFile(null)}>✕</button>
-          </div>
-          <textarea
-            value={selectedFile.content}
-            onChange={e => {
-              const newContent = e.target.value;
-              setFiles(prev => prev.map(f => f.path === selectedFile.path ? { ...f, content: newContent } : f));
-              setSelectedFile({ ...selectedFile, content: newContent });
-            }}
-            className="flex-1 bg-zinc-950 p-4 font-mono text-sm resize-none outline-none"
-          />
-        </div>
-      )}
-    </div>
-  );
+  return <div className="arena-shell">
+    {showFiles && <aside className="sidebar">
+      <div className="sidebar-head"><div className="brand-mark">A</div><strong>Workspace</strong><button className="icon-button" onClick={() => setShowFiles(false)} aria-label="Close files">×</button></div>
+      <div className="workspace-name"><span className="dot" /> My Project <span className="chevron">⌄</span></div>
+      <div className="files-label">FILES <button onClick={exportProject} title="Export ZIP">＋</button></div>
+      <div className="file-list">{files.map((file, idx) => <button key={idx} onClick={() => setSelectedFile(file)} className={`file-row ${selectedFile?.path === file.path ? 'active' : ''}`}><FileIcon />{file.path}</button>)}</div>
+      <div className="sidebar-bottom"><span>Virtual File System</span><button onClick={exportProject}>Export ZIP</button></div>
+    </aside>}
+    <main className="main-panel">
+      <header className="topbar"><div className="topbar-title">Arena AI <span>/ Agent</span></div><div className="topbar-actions"><button onClick={() => setShowFiles(!showFiles)}>{showFiles ? 'Hide files' : 'Files'}</button><button onClick={installPackage}>Install package</button><button onClick={() => runE2B('run_code', { command: `node -e "console.log('Hello from E2B')"` })}>Run code</button><button className="more-button">•••</button></div></header>
+      <section className="chat-area"><div className="conversation">
+        {messages.length === 0 && <div className="welcome"><div className="welcome-mark">✦</div><h1>What can I help you build?</h1><p>Ask me to write code, work with files, run commands, or explore the web.</p></div>}
+        {messages.map((msg, i) => <div key={i} className={`message-line ${msg.role}`}><div className={`message-bubble ${msg.role}`}>{msg.content}{msg.attachments?.length ? <div className="message-attachments">{msg.attachments.map(file => <div className="attachment-chip" key={file.id}>{file.preview ? <img src={file.preview} alt="" /> : <FileIcon />}<span>{file.name}</span></div>)}</div> : null}{msg.e2bResult && <pre>{JSON.stringify(msg.e2bResult, null, 2)}</pre>}</div></div>)}
+        {loading && <div className="thinking"><span /><span /><span /> Agent is working</div>}
+      </div></section>
+      <div className="composer-wrap"><div className="composer">
+        {attachments.length > 0 && <div className="pending-files">{attachments.map(file => <div className="pending-file" key={file.id}>{file.preview ? <img src={file.preview} alt="" /> : <FileIcon />}<span title={file.name}>{file.name}</span><button onClick={() => removeAttachment(file.id)} aria-label={`Remove ${file.name}`}>×</button></div>)}</div>}
+        <textarea ref={composer} value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); } }} placeholder="Message Arena AI Agent..." disabled={loading} rows={1} />
+        <div className="composer-tools"><input ref={fileInput} type="file" multiple hidden onChange={chooseFiles} /><button className="tool-button" onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files"><PaperclipIcon /></button><span className="tool-hint">Attach files · Enter to send · Shift + Enter for new line</span><button className="send-button" onClick={sendMessage} disabled={loading || (!input.trim() && !attachments.length)} aria-label="Send message" title="Send message"><ArrowIcon /></button></div>
+      </div><p className="disclaimer">Arena AI Agent can make mistakes. Check important work before using it.</p></div>
+    </main>
+    {selectedFile && <aside className="editor"><div className="editor-head"><span>{selectedFile.path}</span><button onClick={() => setSelectedFile(null)}>×</button></div><textarea value={selectedFile.content} onChange={e => { const content = e.target.value; setFiles(prev => prev.map(f => f.path === selectedFile.path ? { ...f, content } : f)); setSelectedFile({ ...selectedFile, content }); }} /></aside>}
+  </div>;
 }
