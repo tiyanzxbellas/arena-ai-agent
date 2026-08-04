@@ -6,7 +6,7 @@ import { saveAs } from 'file-saver';
 
 interface FileItem { path: string; content: string }
 interface Attachment { id: string; name: string; type: string; size: number; preview?: string }
-interface ChatMessage { role: 'user' | 'assistant'; content: string; attachments?: Attachment[]; e2bResult?: unknown }
+interface ChatMessage { role: 'user' | 'assistant'; content: string; attachments?: Attachment[]; e2bResult?: string }
 
 function PaperclipIcon() {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20.5 11.5-8.9 8.9a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>;
@@ -77,7 +77,7 @@ export default function ArenaAgent() {
     try {
       const res = await fetch('/api/e2b', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) });
       const data = await res.json();
-      setMessages(prev => [...prev, { role: 'assistant', content: `E2B Result (${action})`, e2bResult: data }]);
+      setMessages(prev => [...prev, { role: 'assistant', content: `E2B Result (${action})`, e2bResult: JSON.stringify(data, null, 2) }]);
     } catch { alert('E2B Error'); } finally { setLoading(false); }
   };
   const installPackage = () => { const pkg = prompt('Package name to install:'); if (pkg) runE2B('install', { command: pkg }); };
